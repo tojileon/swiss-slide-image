@@ -9,6 +9,12 @@ The skill separates two jobs:
 
 This avoids misspelled names, malformed Malayalam glyphs, inconsistent dimensions, and accidental decorative clutter.
 
+## Example
+
+[![Swiss-style portrait slide with stacked typography and a red accent block](assets/examples/portrait-accent-slide.png)](assets/examples/portrait-accent-slide.png)
+
+*Portrait mode with controlled text rhythm, role-targeted emphasis, and a boundary-safe crop.*
+
 ## Capabilities
 
 - 1920 x 1080 PowerPoint-ready PNG output
@@ -62,7 +68,7 @@ The manifest contains the exact rendered strings, canvas dimensions, font filena
 
 ## Privacy
 
-The repository contains no source portraits, generated task outputs, local usernames, or machine-specific paths. Render specifications and user-provided media should remain in the active task workspace.
+The repository contains one explicitly authorized, flattened presentation example under `assets/examples/`. Its source portrait is not published separately, and the PNG contains no local username, machine-specific path, or embedded metadata. Keep other render specifications, user-provided media, and task outputs in the active task workspace unless the user separately authorizes publication.
 
 ## Licensing
 

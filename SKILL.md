@@ -44,6 +44,6 @@ Read [references/specification.md](references/specification.md) before creating 
 - The renderer is the source of truth for final text. Image generation may prepare a portrait but must not add or redraw typography.
 - Treat alpha validation and exposed portrait-edge validation as render gates, not optional visual polish.
 - Use exact UTF-8 text from the user. Preserve Malayalam vowel signs, chillus, conjuncts, punctuation, and word order.
-- Do not include local usernames, absolute personal paths, source-image names, or task-specific content in the skill repository or reusable examples.
+- Do not include local usernames, absolute personal paths, source-image names, or unapproved task-specific content in the skill repository or reusable examples.
 - Do not publish, upload, or share source portraits unless the user separately authorizes that action.
 - Save non-destructively. Do not overwrite an existing deliverable unless the user asks for replacement.
