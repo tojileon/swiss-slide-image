@@ -50,10 +50,40 @@ ln -s "$(pwd)" "${CODEX_HOME:-$HOME/.codex}/skills/swiss-slide-image"
 
 The installed skill folder must contain `SKILL.md` at its root.
 
-Invoke it with a request such as:
+### Example prompts
+
+Attach any required portrait, then adapt one of these prompts.
+
+#### Portrait with a stressed word
 
 ```text
-Use $swiss-slide-image to create a 16:9 typographic slide from this exact quotation. Make the final word dominant and use no lines.
+Use $swiss-slide-image with the attached portrait to create a 16:9 Swiss-style slide image. Place the portrait on the right and set the exact text on three lines:
+
+IDEAS
+ARE
+FRAGILE
+
+Move the text stack slightly below centre and place FRAGILE in a Swiss-red block. Keep the spacing between lines balanced, use no decorative lines, and ensure every portrait source-image boundary exits through a slide edge. Export a 1920 x 1080 PNG for PowerPoint, Keynote, or Google Slides.
+```
+
+#### Typographic quotation
+
+```text
+Use $swiss-slide-image to create a 16:9 typographic quotation slide.
+
+TEXT: [paste the exact quotation here]
+
+Preserve the wording, punctuation, and capitalization exactly. Make [dominant word or phrase] the visual focus, use an asymmetric Swiss grid with generous negative space, add no portrait or decorative lines, and export a 1920 x 1080 PNG.
+```
+
+#### Exact Malayalam text
+
+```text
+Use $swiss-slide-image to create a 16:9 slide from this exact Malayalam text:
+
+TEXT: [paste the exact Malayalam text here]
+
+Preserve every character, vowel sign, conjunct, punctuation mark, and word order. Use restrained Swiss typography, generous negative space, and no decorative lines. Export a 1920 x 1080 PNG for presentation software.
 ```
 
 See [references/specification.md](references/specification.md) for the portable JSON format used by the renderer.
