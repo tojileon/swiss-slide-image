@@ -1,6 +1,6 @@
 # Swiss Slide Image
 
-A Codex skill for creating exact 16:9 slide images in Swiss International Typographic Style.
+A Codex skill for creating exact 16:9 slide images in Swiss International Typographic Style, ready to use in PowerPoint, Keynote, Google Slides, and other presentation software.
 
 The skill separates two jobs:
 
