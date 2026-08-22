@@ -25,6 +25,29 @@ The renderer reads one UTF-8 JSON file. Paths inside the specification are resol
 - `fonts.latin` and `fonts.malayalam` can override the bundled fonts. Paths are relative to the JSON file.
 - Each element needs non-empty `text` and a supported `role`. Text is rendered as supplied and is not Unicode-normalized.
 
+### Accent blocks
+
+An accent can remain decorative or sit behind one selected text role:
+
+```json
+{
+  "accent": {
+    "enabled": true,
+    "target_role": "dominant",
+    "inverse_text": true,
+    "padding_x": 29,
+    "padding_y": 13
+  }
+}
+```
+
+- `target_role` is optional. It must identify exactly one element when supplied.
+- Typographic roles are `eyebrow`, `lead`, `dominant`, `support`, and `citation`.
+- Portrait roles are `prefix`, `first`, `last`, and `suffix`.
+- `inverse_text: true` renders the selected text in the background colour. It defaults to `false` for backward compatibility.
+- `padding_x` and `padding_y` are non-negative reference pixels at 1920 x 1080 and scale with the canvas.
+- With no `target_role`, typographic mode retains the small decorative block and portrait mode accents `suffix` when that role exists.
+
 ## Typographic mode
 
 Use one `dominant` element. Other supported roles are `eyebrow`, `lead`, `support`, and `citation`. Element order controls whether supporting text appears above or below the dominant element.
@@ -32,7 +55,11 @@ Use one `dominant` element. Other supported roles are `eyebrow`, `lead`, `suppor
 ```json
 {
   "mode": "typographic",
-  "accent": {"enabled": false},
+  "accent": {
+    "enabled": true,
+    "target_role": "dominant",
+    "inverse_text": true
+  },
   "elements": [
     {"role": "eyebrow", "text": "A SHORT OPENING"},
     {"role": "lead", "text": "A SUPPORTING STATEMENT"},
@@ -51,14 +78,30 @@ Use `prefix`, `first`, `last`, and `suffix` roles. `last` is required and become
 ```json
 {
   "mode": "portrait",
-  "accent": {"enabled": true},
+  "accent": {
+    "enabled": true,
+    "target_role": "last",
+    "inverse_text": true,
+    "padding_x": 36,
+    "padding_y": 24
+  },
   "portrait": {
     "path": "portrait-cutout.png",
     "side": "right",
     "require_alpha": true,
-    "scale": 1.0,
+    "edge_check": true,
+    "scale": 1.08,
     "offset_x": 0,
-    "offset_y": 0
+    "offset_y": 80
+  },
+  "portrait_text": {
+    "offset_y": 48,
+    "gaps": {
+      "prefix": 48,
+      "first": 36,
+      "last": 32,
+      "suffix": 0
+    }
   },
   "elements": [
     {"role": "prefix", "text": "DR."},
@@ -73,6 +116,18 @@ Use `prefix`, `first`, `last`, and `suffix` roles. `last` is required and become
 - `scale` must be between `0.5` and `1.5`.
 - `offset_x` and `offset_y` are pixel adjustments after fitting the portrait.
 - Keep `require_alpha` enabled unless a rectangular photograph is intentionally part of the design.
+- `edge_check` defaults to the value of `require_alpha`. When enabled, rendering stops if a sustained opaque source-image edge remains visible inside the canvas. Increase `scale` or adjust the offsets so that crop exits through a slide boundary. Disable it only for an intentional hard crop.
+
+### Portrait text rhythm
+
+`portrait_text` is optional and controls the stacked text without changing the portrait:
+
+- `offset_y` moves the complete stack from its default position. It accepts `-600` to `600` reference pixels.
+- `gaps` sets the space after each present role. Values are `0` to `400` reference pixels.
+- Default gaps are `prefix: 28`, `first: 12`, `last: 32`, and `suffix: 0`.
+- Reference pixels scale with the canvas height, so a specification keeps the same rhythm at other 16:9 sizes.
+
+Use the smallest adjustment that establishes hierarchy. Check the rendered slide rather than treating large numerical gaps as inherently better.
 
 ## Command options
 

@@ -30,6 +30,14 @@ DEFAULT_PALETTE = {
     "foreground": "#111111",
     "accent": "#E63323",
 }
+PORTRAIT_ROLES = ("prefix", "first", "last", "suffix")
+DEFAULT_PORTRAIT_GAPS = {
+    "prefix": 28,
+    "first": 12,
+    "last": 32,
+    "suffix": 0,
+}
+DEFAULT_ACCENT_PADDING = (29, 13)
 MALAYALAM_START = 0x0D00
 MALAYALAM_END = 0x0D7F
 
@@ -169,14 +177,102 @@ def validate_palette(spec: dict[str, Any]) -> dict[str, tuple[int, int, int]]:
     return palette
 
 
-def accent_enabled(spec: dict[str, Any]) -> bool:
+def validate_integer(
+    value: Any,
+    field: str,
+    *,
+    minimum: int,
+    maximum: int,
+) -> int:
+    if (
+        not isinstance(value, int)
+        or isinstance(value, bool)
+        or not minimum <= value <= maximum
+    ):
+        raise SpecError(f"{field} must be an integer from {minimum} to {maximum}.")
+    return value
+
+
+def validate_accent(
+    spec: dict[str, Any],
+    mode: str,
+    elements: list[dict[str, str]],
+) -> dict[str, Any]:
     raw = spec.get("accent", {})
     if not isinstance(raw, dict):
         raise SpecError("accent must be an object.")
     enabled = raw.get("enabled", False)
     if not isinstance(enabled, bool):
         raise SpecError("accent.enabled must be true or false.")
-    return enabled
+    target_role = raw.get("target_role")
+    if target_role is not None:
+        roles = {
+            "typographic": {"eyebrow", "lead", "dominant", "support", "citation"},
+            "portrait": set(PORTRAIT_ROLES),
+        }[mode]
+        if not isinstance(target_role, str) or target_role not in roles:
+            raise SpecError(
+                f"accent.target_role is not supported in {mode!r} mode."
+            )
+        if sum(item["role"] == target_role for item in elements) != 1:
+            raise SpecError(
+                "accent.target_role must identify exactly one rendered element."
+            )
+    inverse_text = raw.get("inverse_text", False)
+    if not isinstance(inverse_text, bool):
+        raise SpecError("accent.inverse_text must be true or false.")
+    padding_x = validate_integer(
+        raw.get("padding_x", DEFAULT_ACCENT_PADDING[0]),
+        "accent.padding_x",
+        minimum=0,
+        maximum=200,
+    )
+    padding_y = validate_integer(
+        raw.get("padding_y", DEFAULT_ACCENT_PADDING[1]),
+        "accent.padding_y",
+        minimum=0,
+        maximum=200,
+    )
+    return {
+        "enabled": enabled,
+        "target_role": target_role,
+        "inverse_text": inverse_text,
+        "padding_x": padding_x,
+        "padding_y": padding_y,
+    }
+
+
+def validate_portrait_text(spec: dict[str, Any]) -> dict[str, Any] | None:
+    if spec.get("mode") != "portrait":
+        return None
+    raw = spec.get("portrait_text", {})
+    if not isinstance(raw, dict):
+        raise SpecError("portrait_text must be an object.")
+    offset_y = validate_integer(
+        raw.get("offset_y", 0),
+        "portrait_text.offset_y",
+        minimum=-600,
+        maximum=600,
+    )
+    raw_gaps = raw.get("gaps", {})
+    if not isinstance(raw_gaps, dict):
+        raise SpecError("portrait_text.gaps must be an object.")
+    unknown_roles = set(raw_gaps) - set(PORTRAIT_ROLES)
+    if unknown_roles:
+        raise SpecError(
+            "portrait_text.gaps contains unsupported roles: "
+            + ", ".join(sorted(unknown_roles))
+        )
+    gaps = {
+        role: validate_integer(
+            raw_gaps.get(role, default),
+            f"portrait_text.gaps.{role}",
+            minimum=0,
+            maximum=400,
+        )
+        for role, default in DEFAULT_PORTRAIT_GAPS.items()
+    }
+    return {"offset_y": offset_y, "gaps": gaps}
 
 
 def validate_portrait(
@@ -199,19 +295,30 @@ def validate_portrait(
     require_alpha = raw.get("require_alpha", True)
     if not isinstance(require_alpha, bool):
         raise SpecError("portrait.require_alpha must be true or false.")
+    edge_check = raw.get("edge_check", require_alpha)
+    if not isinstance(edge_check, bool):
+        raise SpecError("portrait.edge_check must be true or false.")
     scale = raw.get("scale", 1.0)
-    if not isinstance(scale, (int, float)) or not 0.5 <= float(scale) <= 1.5:
+    if (
+        not isinstance(scale, (int, float))
+        or isinstance(scale, bool)
+        or not 0.5 <= float(scale) <= 1.5
+    ):
         raise SpecError("portrait.scale must be between 0.5 and 1.5.")
     offsets: dict[str, int] = {}
     for key in ("offset_x", "offset_y"):
         value = raw.get(key, 0)
-        if not isinstance(value, int):
-            raise SpecError(f"portrait.{key} must be an integer.")
-        offsets[key] = value
+        offsets[key] = validate_integer(
+            value,
+            f"portrait.{key}",
+            minimum=-2000,
+            maximum=2000,
+        )
     return {
         "path": path,
         "side": side,
         "require_alpha": require_alpha,
+        "edge_check": edge_check,
         "scale": float(scale),
         **offsets,
     }
@@ -236,8 +343,9 @@ def validate_spec(spec: dict[str, Any], spec_path: Path) -> dict[str, Any]:
         "elements": elements,
         "fonts": load_font_paths(spec, spec_path.parent.resolve()),
         "palette": validate_palette(spec),
-        "accent": accent_enabled(spec),
+        "accent": validate_accent(spec, mode, elements),
         "portrait": validate_portrait(spec, spec_path.parent.resolve()),
+        "portrait_text": validate_portrait_text(spec),
     }
 
 
@@ -335,6 +443,93 @@ def draw_top_left(
     return math.ceil(bbox[2] - bbox[0]), math.ceil(bbox[3] - bbox[1])
 
 
+def active_accent_role(config: dict[str, Any]) -> str | None:
+    accent = config["accent"]
+    if not accent["enabled"]:
+        return None
+    if accent["target_role"] is not None:
+        return accent["target_role"]
+    if config["mode"] == "portrait" and any(
+        item["role"] == "suffix" for item in config["elements"]
+    ):
+        return "suffix"
+    return None
+
+
+def scaled_accent_padding(config: dict[str, Any]) -> tuple[int, int]:
+    accent = config["accent"]
+    return (
+        round(accent["padding_x"] * config["width"] / 1920),
+        round(accent["padding_y"] * config["height"] / 1080),
+    )
+
+
+def text_fit_area(
+    config: dict[str, Any],
+    role: str,
+    max_width: int,
+    max_height: int,
+) -> tuple[int, int]:
+    if role != active_accent_role(config):
+        return max_width, max_height
+    pad_x, pad_y = scaled_accent_padding(config)
+    available_width = max_width - 2 * pad_x
+    available_height = max_height - 2 * pad_y
+    if available_width <= 0 or available_height <= 0:
+        raise SpecError(f"Accent padding leaves no room for {role!r} text.")
+    return available_width, available_height
+
+
+def element_box_size(
+    config: dict[str, Any],
+    role: str,
+    text_width: int,
+    text_height: int,
+) -> tuple[int, int]:
+    if role != active_accent_role(config):
+        return text_width, text_height
+    pad_x, pad_y = scaled_accent_padding(config)
+    return text_width + 2 * pad_x, text_height + 2 * pad_y
+
+
+def draw_element(
+    draw: ImageDraw.ImageDraw,
+    config: dict[str, Any],
+    role: str,
+    position: tuple[int, int],
+    text: str,
+    font: ImageFont.FreeTypeFont,
+    text_width: int,
+    text_height: int,
+) -> tuple[int, int]:
+    foreground = config["palette"]["foreground"]
+    if role != active_accent_role(config):
+        draw_top_left(draw, position, text, font, foreground)
+        return text_width, text_height
+
+    pad_x, pad_y = scaled_accent_padding(config)
+    x, y = position
+    total_width = text_width + 2 * pad_x
+    total_height = text_height + 2 * pad_y
+    draw.rectangle(
+        (x, y, x + total_width, y + total_height),
+        fill=config["palette"]["accent"],
+    )
+    text_colour = (
+        config["palette"]["background"]
+        if config["accent"]["inverse_text"]
+        else foreground
+    )
+    draw_top_left(
+        draw,
+        (x + pad_x, y + pad_y),
+        text,
+        font,
+        text_colour,
+    )
+    return total_width, total_height
+
+
 def render_typographic(
     image: Image.Image,
     draw: ImageDraw.ImageDraw,
@@ -345,7 +540,6 @@ def render_typographic(
     margin_x = round(width * 0.055)
     margin_y = round(height * 0.075)
     max_width = width - 2 * margin_x
-    foreground = config["palette"]["foreground"]
     elements = config["elements"]
     dominant_index = next(
         index for index, item in enumerate(elements) if item["role"] == "dominant"
@@ -370,75 +564,132 @@ def render_typographic(
             role_max = {"eyebrow": 86, "lead": 128, "support": 104}.get(
                 item["role"], 104
             )
-            font, _, text_height = fit_font(
+            fit_width, fit_height = text_fit_area(
+                config,
+                item["role"],
+                max_width,
+                max(40, round(slot * 0.78)),
+            )
+            font, text_width, text_height = fit_font(
                 draw,
                 item["text"],
                 font_path_for(item["text"], config["fonts"]),
                 max_size=round(role_max * width / 1920),
                 min_size=34,
-                max_width=max_width,
-                max_height=max(40, round(slot * 0.78)),
+                max_width=fit_width,
+                max_height=fit_height,
                 weight=700,
             )
-            y = before_top + index * slot + max(0, (slot - text_height) // 2)
-            draw_top_left(draw, (margin_x, y), item["text"], font, foreground)
+            _, box_height = element_box_size(
+                config, item["role"], text_width, text_height
+            )
+            y = before_top + index * slot + max(0, (slot - box_height) // 2)
+            draw_element(
+                draw,
+                config,
+                item["role"],
+                (margin_x, y),
+                item["text"],
+                font,
+                text_width,
+                text_height,
+            )
 
-    dominant_font, _, dominant_height = fit_font(
+    dominant_fit_width, dominant_fit_height = text_fit_area(
+        config,
+        "dominant",
+        max_width,
+        dominant_area_height,
+    )
+    dominant_font, dominant_width, dominant_height = fit_font(
         draw,
         dominant["text"],
         font_path_for(dominant["text"], config["fonts"]),
         max_size=round(560 * width / 1920),
         min_size=82,
-        max_width=max_width,
-        max_height=dominant_area_height,
+        max_width=dominant_fit_width,
+        max_height=dominant_fit_height,
         weight=700,
     )
-    draw_top_left(
+    _, dominant_box_height = draw_element(
         draw,
+        config,
+        "dominant",
         (margin_x, dominant_top),
         dominant["text"],
         dominant_font,
-        foreground,
+        dominant_width,
+        dominant_height,
     )
 
-    after_top = dominant_top + dominant_height + round(height * 0.035)
+    after_top = dominant_top + dominant_box_height + round(height * 0.035)
     after_bottom = height - margin_y - (70 if citation else 0)
     if after:
         slot = max(1, (after_bottom - after_top) // len(after))
         for index, item in enumerate(after):
-            font, _, text_height = fit_font(
+            fit_width, fit_height = text_fit_area(
+                config,
+                item["role"],
+                max_width,
+                max(40, round(slot * 0.8)),
+            )
+            font, text_width, text_height = fit_font(
                 draw,
                 item["text"],
                 font_path_for(item["text"], config["fonts"]),
                 max_size=round(108 * width / 1920),
                 min_size=34,
-                max_width=max_width,
-                max_height=max(40, round(slot * 0.8)),
+                max_width=fit_width,
+                max_height=fit_height,
                 weight=700,
             )
-            y = after_top + index * slot + max(0, (slot - text_height) // 2)
-            draw_top_left(draw, (margin_x, y), item["text"], font, foreground)
+            _, box_height = element_box_size(
+                config, item["role"], text_width, text_height
+            )
+            y = after_top + index * slot + max(0, (slot - box_height) // 2)
+            draw_element(
+                draw,
+                config,
+                item["role"],
+                (margin_x, y),
+                item["text"],
+                font,
+                text_width,
+                text_height,
+            )
 
     if citation:
-        font, _, text_height = fit_font(
+        fit_width, fit_height = text_fit_area(
+            config,
+            "citation",
+            round(max_width * 0.5),
+            60,
+        )
+        font, text_width, text_height = fit_font(
             draw,
             citation["text"],
             font_path_for(citation["text"], config["fonts"]),
             max_size=round(46 * width / 1920),
             min_size=28,
-            max_width=round(max_width * 0.5),
-            max_height=60,
+            max_width=fit_width,
+            max_height=fit_height,
             weight=700,
         )
-        draw_top_left(
+        _, box_height = element_box_size(
+            config, "citation", text_width, text_height
+        )
+        draw_element(
             draw,
-            (margin_x, height - margin_y - text_height),
+            config,
+            "citation",
+            (margin_x, height - margin_y - box_height),
             citation["text"],
             font,
-            foreground,
+            text_width,
+            text_height,
         )
 
-    if config["accent"]:
+    if config["accent"]["enabled"] and active_accent_role(config) is None:
         block_w = round(width * 0.018)
         block_h = round(height * 0.13)
         draw.rectangle(
@@ -452,7 +703,9 @@ def render_typographic(
         )
 
 
-def prepare_portrait(config: dict[str, Any]) -> Image.Image:
+def prepare_portrait_asset(
+    config: dict[str, Any],
+) -> tuple[Image.Image, dict[str, bool]]:
     portrait_config = config["portrait"]
     assert portrait_config is not None
     with Image.open(portrait_config["path"]) as source:
@@ -466,7 +719,125 @@ def prepare_portrait(config: dict[str, Any]) -> Image.Image:
     bbox = alpha.getbbox()
     if bbox is None:
         raise SpecError("Portrait is fully transparent.")
-    return portrait.crop(bbox)
+    source_edges = {
+        "left": bbox[0] == 0,
+        "top": bbox[1] == 0,
+        "right": bbox[2] == portrait.width,
+        "bottom": bbox[3] == portrait.height,
+    }
+    return portrait.crop(bbox), source_edges
+
+
+def prepare_portrait(config: dict[str, Any]) -> Image.Image:
+    portrait, _ = prepare_portrait_asset(config)
+    return portrait
+
+
+def longest_opaque_run(values: list[int], threshold: int = 192) -> int:
+    longest = 0
+    current = 0
+    for value in values:
+        if value >= threshold:
+            current += 1
+            longest = max(longest, current)
+        else:
+            current = 0
+    return longest
+
+
+def visible_edge_values(
+    alpha: Image.Image,
+    edge: str,
+    start: int,
+    end: int,
+) -> list[int]:
+    if end <= start:
+        return []
+    if edge == "left":
+        region = alpha.crop((0, start, 1, end))
+    elif edge == "right":
+        region = alpha.crop((alpha.width - 1, start, alpha.width, end))
+    elif edge == "top":
+        region = alpha.crop((start, 0, end, 1))
+    else:
+        region = alpha.crop((start, alpha.height - 1, end, alpha.height))
+    flattened = getattr(region, "get_flattened_data", None)
+    if flattened is not None:
+        return list(flattened())
+    return list(region.getdata())
+
+
+def exposed_portrait_edges(
+    portrait: Image.Image,
+    source_edges: dict[str, bool],
+    x: int,
+    y: int,
+    canvas_width: int,
+    canvas_height: int,
+) -> list[str]:
+    alpha = portrait.getchannel("A")
+    run_threshold = max(8, round(min(portrait.size) * 0.015))
+    visible_y_start = max(0, -y)
+    visible_y_end = min(portrait.height, canvas_height - y)
+    visible_x_start = max(0, -x)
+    visible_x_end = min(portrait.width, canvas_width - x)
+    exposed: list[str] = []
+
+    checks = {
+        "left": source_edges["left"] and 0 < x < canvas_width,
+        "right": (
+            source_edges["right"]
+            and 0 < x + portrait.width < canvas_width
+        ),
+        "top": source_edges["top"] and 0 < y < canvas_height,
+        "bottom": (
+            source_edges["bottom"]
+            and 0 < y + portrait.height < canvas_height
+        ),
+    }
+    for edge, should_check in checks.items():
+        if not should_check:
+            continue
+        if edge in {"left", "right"}:
+            values = visible_edge_values(
+                alpha, edge, visible_y_start, visible_y_end
+            )
+        else:
+            values = visible_edge_values(
+                alpha, edge, visible_x_start, visible_x_end
+            )
+        if longest_opaque_run(values) >= run_threshold:
+            exposed.append(edge)
+    return exposed
+
+
+def validate_portrait_edge_placement(
+    portrait: Image.Image,
+    source_edges: dict[str, bool],
+    x: int,
+    y: int,
+    config: dict[str, Any],
+) -> None:
+    portrait_config = config["portrait"]
+    assert portrait_config is not None
+    if not portrait_config["edge_check"]:
+        return
+    exposed = exposed_portrait_edges(
+        portrait,
+        source_edges,
+        x,
+        y,
+        config["width"],
+        config["height"],
+    )
+    if exposed:
+        joined = ", ".join(exposed)
+        raise SpecError(
+            "Portrait source crop is visibly exposed along the "
+            f"{joined} edge. Increase portrait.scale or adjust portrait offsets "
+            "so the cropped edge exits through a slide boundary. Set "
+            "portrait.edge_check to false only for an intentional hard crop."
+        )
 
 
 def place_portrait(image: Image.Image, config: dict[str, Any]) -> None:
@@ -474,7 +845,7 @@ def place_portrait(image: Image.Image, config: dict[str, Any]) -> None:
     height = config["height"]
     portrait_config = config["portrait"]
     assert portrait_config is not None
-    portrait = prepare_portrait(config)
+    portrait, source_edges = prepare_portrait_asset(config)
     region_width = round(width * 0.60)
     region_height = round(height * 0.97)
     fit_scale = min(region_width / portrait.width, region_height / portrait.height)
@@ -491,6 +862,13 @@ def place_portrait(image: Image.Image, config: dict[str, Any]) -> None:
     else:
         x = portrait_config["offset_x"]
     y = height - resized.height + portrait_config["offset_y"]
+    validate_portrait_edge_placement(
+        resized,
+        source_edges,
+        x,
+        y,
+        config,
+    )
     image.alpha_composite(resized, (x, y))
 
 
@@ -502,9 +880,10 @@ def render_portrait(
     width = config["width"]
     height = config["height"]
     margin_x = round(width * 0.05)
-    foreground = config["palette"]["foreground"]
     portrait_config = config["portrait"]
     assert portrait_config is not None
+    portrait_text = config["portrait_text"]
+    assert portrait_text is not None
     place_portrait(image, config)
 
     text_area_width = round(width * 0.39)
@@ -514,49 +893,44 @@ def render_portrait(
         text_x = width - margin_x - text_area_width
 
     by_role = {item["role"]: item for item in config["elements"]}
-    cursor_y = round(height * 0.18)
+    cursor_y = round(height * 0.18) + round(
+        portrait_text["offset_y"] * height / 1080
+    )
     role_sizes = {"prefix": 94, "first": 162, "last": 330, "suffix": 78}
     role_heights = {"prefix": 96, "first": 170, "last": 390, "suffix": 98}
 
-    for role in ("prefix", "first", "last", "suffix"):
+    for role in PORTRAIT_ROLES:
         item = by_role.get(role)
         if not item:
             continue
+        fit_width, fit_height = text_fit_area(
+            config,
+            role,
+            text_area_width,
+            round(role_heights[role] * height / 1080),
+        )
         font, text_width, text_height = fit_font(
             draw,
             item["text"],
             font_path_for(item["text"], config["fonts"]),
             max_size=round(role_sizes[role] * width / 1920),
             min_size=34 if role != "last" else 80,
-            max_width=text_area_width,
-            max_height=round(role_heights[role] * height / 1080),
+            max_width=fit_width,
+            max_height=fit_height,
             weight=700,
         )
-        if role == "suffix" and config["accent"]:
-            pad_x = round(width * 0.015)
-            pad_y = round(height * 0.012)
-            draw.rectangle(
-                (
-                    text_x,
-                    cursor_y,
-                    text_x + text_width + 2 * pad_x,
-                    cursor_y + text_height + 2 * pad_y,
-                ),
-                fill=config["palette"]["accent"],
-            )
-            draw_top_left(
-                draw,
-                (text_x + pad_x, cursor_y + pad_y),
-                item["text"],
-                font,
-                foreground,
-            )
-            cursor_y += text_height + 2 * pad_y
-        else:
-            draw_top_left(draw, (text_x, cursor_y), item["text"], font, foreground)
-            cursor_y += text_height
-        gap = {"prefix": 28, "first": 12, "last": 32, "suffix": 0}[role]
-        cursor_y += round(gap * height / 1080)
+        _, box_height = draw_element(
+            draw,
+            config,
+            role,
+            (text_x, cursor_y),
+            item["text"],
+            font,
+            text_width,
+            text_height,
+        )
+        cursor_y += box_height
+        cursor_y += round(portrait_text["gaps"][role] * height / 1080)
 
     if cursor_y > height - round(height * 0.07):
         raise SpecError("Portrait title stack exceeds the bottom safe margin.")

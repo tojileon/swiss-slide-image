@@ -15,7 +15,9 @@ This avoids misspelled names, malformed Malayalam glyphs, inconsistent dimension
 - Typographic quotation and dominant-word layouts
 - Portrait-and-name layouts
 - Exact English and Malayalam text rendering
-- Optional Swiss-red accent blocks
+- Optional Swiss-red blocks behind any selected text role
+- Configurable portrait text-stack position and role spacing
+- Detection of exposed portrait source-image edges
 - Portable JSON specifications and path-free manifests
 - Bundled Archivo Narrow and Noto Sans Malayalam fonts under the SIL Open Font License
 
