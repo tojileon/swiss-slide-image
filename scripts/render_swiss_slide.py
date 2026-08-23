@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from PIL import Image, ImageDraw, ImageFont, features
+    from PIL import Image, ImageChops, ImageDraw, ImageFont, features
 except ImportError as exc:  # pragma: no cover - installation failure
     raise SystemExit(
         "Pillow is required. Install the dependencies from requirements.txt."
@@ -38,6 +38,18 @@ DEFAULT_PORTRAIT_GAPS = {
     "suffix": 0,
 }
 DEFAULT_ACCENT_PADDING = (29, 13)
+DEFAULT_STATEMENT_TYPOGRAPHY = {
+    "minimum_size": 48,
+    "maximum_size": 560,
+    "weight": 700,
+    "line_height_factor": 1.2,
+}
+DEFAULT_STATEMENT_LAYOUT = {
+    "margin_x": 105,
+    "margin_y": 81,
+    "accent_gap": 4,
+    "offset_y": 0,
+}
 MALAYALAM_START = 0x0D00
 MALAYALAM_END = 0x0D7F
 
@@ -193,6 +205,22 @@ def validate_integer(
     return value
 
 
+def validate_number(
+    value: Any,
+    field: str,
+    *,
+    minimum: float,
+    maximum: float,
+) -> float:
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or not minimum <= float(value) <= maximum
+    ):
+        raise SpecError(f"{field} must be a number from {minimum} to {maximum}.")
+    return float(value)
+
+
 def validate_accent(
     spec: dict[str, Any],
     mode: str,
@@ -209,6 +237,7 @@ def validate_accent(
         roles = {
             "typographic": {"eyebrow", "lead", "dominant", "support", "citation"},
             "portrait": set(PORTRAIT_ROLES),
+            "statement": set(),
         }[mode]
         if not isinstance(target_role, str) or target_role not in roles:
             raise SpecError(
@@ -239,6 +268,164 @@ def validate_accent(
         "inverse_text": inverse_text,
         "padding_x": padding_x,
         "padding_y": padding_y,
+    }
+
+
+def validate_statement(
+    spec: dict[str, Any],
+    accent: dict[str, Any],
+) -> dict[str, Any] | None:
+    if spec.get("mode") != "statement":
+        return None
+    if "elements" in spec:
+        raise SpecError("statement mode uses statement.lines, not elements.")
+
+    raw = spec.get("statement")
+    if not isinstance(raw, dict):
+        raise SpecError("statement mode requires a statement object.")
+    text = raw.get("text")
+    if not isinstance(text, str) or not text or text != text.strip():
+        raise SpecError("statement.text must be a non-empty trimmed string.")
+    reject_control_characters(text)
+
+    raw_lines = raw.get("lines")
+    if not isinstance(raw_lines, list) or not 1 <= len(raw_lines) <= 10:
+        raise SpecError("statement.lines must contain from 1 to 10 lines.")
+
+    lines: list[list[dict[str, Any]]] = []
+    display_lines: list[str] = []
+    highlights: list[str] = []
+    for line_index, raw_line in enumerate(raw_lines):
+        if not isinstance(raw_line, list) or not 1 <= len(raw_line) <= 16:
+            raise SpecError(
+                f"statement.lines[{line_index}] must contain from 1 to 16 runs."
+            )
+        line: list[dict[str, Any]] = []
+        for run_index, raw_run in enumerate(raw_line):
+            if not isinstance(raw_run, dict):
+                raise SpecError(
+                    f"statement.lines[{line_index}][{run_index}] must be an object."
+                )
+            run_text = raw_run.get("text")
+            if not isinstance(run_text, str) or not run_text:
+                raise SpecError(
+                    f"statement.lines[{line_index}][{run_index}].text "
+                    "must be a non-empty string."
+                )
+            reject_control_characters(run_text)
+            if "\n" in run_text or "\t" in run_text:
+                raise SpecError("Statement runs cannot contain tabs or line breaks.")
+            is_accent = raw_run.get("accent", False)
+            if not isinstance(is_accent, bool):
+                raise SpecError(
+                    f"statement.lines[{line_index}][{run_index}].accent "
+                    "must be true or false."
+                )
+            if is_accent and run_text != run_text.strip():
+                raise SpecError("Accented statement text cannot contain outer spaces.")
+            if is_accent:
+                highlights.append(run_text)
+            line.append({"text": run_text, "accent": is_accent})
+        display_line = "".join(run["text"] for run in line)
+        if display_line != display_line.strip():
+            raise SpecError(
+                f"statement.lines[{line_index}] cannot start or end with whitespace."
+            )
+        lines.append(line)
+        display_lines.append(display_line)
+
+    if " ".join(display_lines) != text:
+        raise SpecError(
+            "Joining statement lines with spaces must reconstruct statement.text exactly."
+        )
+    if highlights and not accent["enabled"]:
+        raise SpecError("accent.enabled must be true when a statement run is accented.")
+    if accent["enabled"] and not highlights:
+        raise SpecError(
+            "statement mode requires at least one accented run when accent.enabled is true."
+        )
+
+    raw_typography = raw.get("typography", {})
+    if not isinstance(raw_typography, dict):
+        raise SpecError("statement.typography must be an object.")
+    minimum_size = validate_integer(
+        raw_typography.get(
+            "minimum_size", DEFAULT_STATEMENT_TYPOGRAPHY["minimum_size"]
+        ),
+        "statement.typography.minimum_size",
+        minimum=24,
+        maximum=560,
+    )
+    maximum_size = validate_integer(
+        raw_typography.get(
+            "maximum_size", DEFAULT_STATEMENT_TYPOGRAPHY["maximum_size"]
+        ),
+        "statement.typography.maximum_size",
+        minimum=24,
+        maximum=720,
+    )
+    if maximum_size < minimum_size:
+        raise SpecError(
+            "statement.typography.maximum_size cannot be smaller than minimum_size."
+        )
+    weight = validate_integer(
+        raw_typography.get("weight", DEFAULT_STATEMENT_TYPOGRAPHY["weight"]),
+        "statement.typography.weight",
+        minimum=100,
+        maximum=900,
+    )
+    line_height_factor = validate_number(
+        raw_typography.get(
+            "line_height_factor",
+            DEFAULT_STATEMENT_TYPOGRAPHY["line_height_factor"],
+        ),
+        "statement.typography.line_height_factor",
+        minimum=1.0,
+        maximum=2.0,
+    )
+
+    raw_layout = raw.get("layout", {})
+    if not isinstance(raw_layout, dict):
+        raise SpecError("statement.layout must be an object.")
+    layout = {
+        "margin_x": validate_integer(
+            raw_layout.get("margin_x", DEFAULT_STATEMENT_LAYOUT["margin_x"]),
+            "statement.layout.margin_x",
+            minimum=0,
+            maximum=600,
+        ),
+        "margin_y": validate_integer(
+            raw_layout.get("margin_y", DEFAULT_STATEMENT_LAYOUT["margin_y"]),
+            "statement.layout.margin_y",
+            minimum=0,
+            maximum=400,
+        ),
+        "accent_gap": validate_integer(
+            raw_layout.get("accent_gap", DEFAULT_STATEMENT_LAYOUT["accent_gap"]),
+            "statement.layout.accent_gap",
+            minimum=0,
+            maximum=80,
+        ),
+        "offset_y": validate_integer(
+            raw_layout.get("offset_y", DEFAULT_STATEMENT_LAYOUT["offset_y"]),
+            "statement.layout.offset_y",
+            minimum=-400,
+            maximum=400,
+        ),
+    }
+
+    return {
+        "text": text,
+        "lines": lines,
+        "display_lines": display_lines,
+        "highlights": highlights,
+        "typography": {
+            "minimum_size": minimum_size,
+            "maximum_size": maximum_size,
+            "weight": weight,
+            "line_height_factor": line_height_factor,
+        },
+        "layout": layout,
     }
 
 
@@ -326,13 +513,18 @@ def validate_portrait(
 
 def validate_spec(spec: dict[str, Any], spec_path: Path) -> dict[str, Any]:
     mode = spec.get("mode")
-    if mode not in {"typographic", "portrait"}:
-        raise SpecError("mode must be 'typographic' or 'portrait'.")
+    if mode not in {"typographic", "portrait", "statement"}:
+        raise SpecError("mode must be 'typographic', 'portrait', or 'statement'.")
     width, height = validate_canvas(spec)
-    elements = validate_elements(spec, mode)
-    if any(is_malayalam(item["text"]) for item in elements) and not features.check(
-        "raqm"
-    ):
+    elements = [] if mode == "statement" else validate_elements(spec, mode)
+    accent = validate_accent(spec, mode, elements)
+    statement = validate_statement(spec, accent)
+    rendered_text = (
+        [statement["text"]]
+        if statement is not None
+        else [item["text"] for item in elements]
+    )
+    if any(is_malayalam(text) for text in rendered_text) and not features.check("raqm"):
         raise SpecError(
             "Malayalam rendering requires Pillow with libraqm text-layout support."
         )
@@ -343,9 +535,10 @@ def validate_spec(spec: dict[str, Any], spec_path: Path) -> dict[str, Any]:
         "elements": elements,
         "fonts": load_font_paths(spec, spec_path.parent.resolve()),
         "palette": validate_palette(spec),
-        "accent": validate_accent(spec, mode, elements),
+        "accent": accent,
         "portrait": validate_portrait(spec, spec_path.parent.resolve()),
         "portrait_text": validate_portrait_text(spec),
+        "statement": statement,
     }
 
 
@@ -441,6 +634,230 @@ def draw_top_left(
         **layout,
     )
     return math.ceil(bbox[2] - bbox[0]), math.ceil(bbox[3] - bbox[1])
+
+
+def text_layout(text: str) -> dict[str, str]:
+    return {"direction": "ltr", "language": "ml"} if is_malayalam(text) else {}
+
+
+def baseline_text_box(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont,
+) -> tuple[float, float, float, float]:
+    return tuple(
+        float(value)
+        for value in draw.textbbox(
+            (0, 0),
+            text,
+            font=font,
+            anchor="ls",
+            **text_layout(text),
+        )
+    )
+
+
+def measure_statement_line(
+    draw: ImageDraw.ImageDraw,
+    config: dict[str, Any],
+    line: list[dict[str, Any]],
+    font_size: int,
+    pad_x: int,
+    pad_y: int,
+    accent_gap: int,
+) -> dict[str, Any]:
+    cursor_x = 0.0
+    top = math.inf
+    bottom = -math.inf
+    measured_runs: list[dict[str, Any]] = []
+    statement = config["statement"]
+    assert statement is not None
+    weight = statement["typography"]["weight"]
+
+    for index, run in enumerate(line):
+        font = make_font(
+            font_path_for(run["text"], config["fonts"]),
+            font_size,
+            weight,
+        )
+        bbox = baseline_text_box(draw, run["text"], font)
+        advance = float(
+            draw.textlength(
+                run["text"],
+                font=font,
+                **text_layout(run["text"]),
+            )
+        )
+        ink_width = max(0.0, bbox[2] - bbox[0])
+        content_width = max(advance, ink_width)
+        if run["accent"]:
+            run_width = content_width + 2 * pad_x
+            draw_x = cursor_x + pad_x - bbox[0]
+            run_top = bbox[1] - pad_y
+            run_bottom = bbox[3] + pad_y
+            block = (cursor_x, run_top, cursor_x + run_width, run_bottom)
+        else:
+            run_width = content_width
+            draw_x = cursor_x - bbox[0]
+            run_top = bbox[1]
+            run_bottom = bbox[3]
+            block = None
+        measured_runs.append(
+            {
+                "text": run["text"],
+                "accent": run["accent"],
+                "font": font,
+                "bbox": bbox,
+                "draw_x": draw_x,
+                "block": block,
+            }
+        )
+        top = min(top, run_top)
+        bottom = max(bottom, run_bottom)
+        cursor_x += run_width
+        if run["accent"] and index < len(line) - 1:
+            cursor_x += accent_gap
+
+    return {
+        "width": cursor_x,
+        "top": top,
+        "bottom": bottom,
+        "runs": measured_runs,
+    }
+
+
+def measure_statement(
+    draw: ImageDraw.ImageDraw,
+    config: dict[str, Any],
+    font_size: int,
+    scale: float,
+) -> dict[str, Any]:
+    statement = config["statement"]
+    assert statement is not None
+    pad_x, pad_y = scaled_accent_padding(config)
+    accent_gap = round(statement["layout"]["accent_gap"] * scale)
+    line_height_factor = statement["typography"]["line_height_factor"]
+    line_step = font_size * line_height_factor
+    lines = [
+        measure_statement_line(
+            draw,
+            config,
+            line,
+            font_size,
+            pad_x,
+            pad_y,
+            accent_gap,
+        )
+        for line in statement["lines"]
+    ]
+    top = min(index * line_step + line["top"] for index, line in enumerate(lines))
+    bottom = max(
+        index * line_step + line["bottom"] for index, line in enumerate(lines)
+    )
+    return {
+        "font_size": font_size,
+        "line_step": line_step,
+        "width": max(line["width"] for line in lines),
+        "height": bottom - top,
+        "top": top,
+        "bottom": bottom,
+        "lines": lines,
+    }
+
+
+def fit_statement_font(
+    draw: ImageDraw.ImageDraw,
+    config: dict[str, Any],
+    scale: float,
+    max_width: int,
+    max_height: int,
+) -> dict[str, Any]:
+    statement = config["statement"]
+    assert statement is not None
+    low = max(1, round(statement["typography"]["minimum_size"] * scale))
+    high = max(low, round(statement["typography"]["maximum_size"] * scale))
+    best: dict[str, Any] | None = None
+    while low <= high:
+        size = (low + high) // 2
+        metrics = measure_statement(draw, config, size, scale)
+        if metrics["width"] <= max_width and metrics["height"] <= max_height:
+            best = metrics
+            low = size + 1
+        else:
+            high = size - 1
+    if best is None:
+        raise SpecError("Statement text cannot fit safely at the minimum size.")
+    return best
+
+
+def render_statement(
+    image: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    statement = config["statement"]
+    assert statement is not None
+    width = config["width"]
+    height = config["height"]
+    scale = width / 1920
+    margin_x = round(statement["layout"]["margin_x"] * scale)
+    margin_y = round(statement["layout"]["margin_y"] * scale)
+    offset_y = round(statement["layout"]["offset_y"] * height / 1080)
+    available_width = width - 2 * margin_x
+    available_height = height - 2 * margin_y
+    if available_width <= 0 or available_height <= 0:
+        raise SpecError("Statement margins leave no drawable area.")
+
+    metrics = fit_statement_font(
+        draw,
+        config,
+        scale,
+        available_width,
+        available_height,
+    )
+    content_top = margin_y + (available_height - metrics["height"]) / 2 + offset_y
+    content_bottom = content_top + metrics["height"]
+    if content_top < margin_y or content_bottom > height - margin_y:
+        raise SpecError("statement.layout.offset_y moves text outside the safe margins.")
+
+    baseline_origin = content_top - metrics["top"]
+    foreground = config["palette"]["foreground"]
+    accent = config["palette"]["accent"]
+    accent_text = (
+        config["palette"]["background"]
+        if config["accent"]["inverse_text"]
+        else foreground
+    )
+    for line_index, line in enumerate(metrics["lines"]):
+        baseline_y = baseline_origin + line_index * metrics["line_step"]
+        for run in line["runs"]:
+            if run["block"] is not None:
+                left, top, right, bottom = run["block"]
+                draw.rectangle(
+                    (
+                        math.floor(margin_x + left),
+                        math.floor(baseline_y + top),
+                        math.ceil(margin_x + right),
+                        math.ceil(baseline_y + bottom),
+                    ),
+                    fill=accent,
+                )
+            draw.text(
+                (margin_x + run["draw_x"], baseline_y),
+                run["text"],
+                font=run["font"],
+                fill=accent_text if run["accent"] else foreground,
+                anchor="ls",
+                **text_layout(run["text"]),
+            )
+
+    return {
+        "font_size_1920": metrics["font_size"] / scale,
+        "line_height_1920": metrics["line_step"] / scale,
+        "line_height_factor": statement["typography"]["line_height_factor"],
+        "display_lines": statement["display_lines"],
+        "highlights": statement["highlights"],
+    }
 
 
 def active_accent_role(config: dict[str, Any]) -> str | None:
@@ -936,37 +1353,78 @@ def render_portrait(
         raise SpecError("Portrait title stack exceeds the bottom safe margin.")
 
 
-def render(config: dict[str, Any], output: Path) -> None:
+def image_content_bounds(
+    image: Image.Image,
+    background: tuple[int, int, int],
+) -> tuple[int, int, int, int] | None:
+    rgb = image.convert("RGB")
+    flat_background = Image.new("RGB", rgb.size, background)
+    return ImageChops.difference(rgb, flat_background).getbbox()
+
+
+def render(config: dict[str, Any], output: Path) -> dict[str, Any]:
     image = Image.new(
         "RGBA",
         (config["width"], config["height"]),
         (*config["palette"]["background"], 255),
     )
     draw = ImageDraw.Draw(image)
+    statement_metrics: dict[str, Any] | None = None
     if config["mode"] == "typographic":
         render_typographic(image, draw, config)
-    else:
+    elif config["mode"] == "portrait":
         render_portrait(image, draw, config)
+    else:
+        statement_metrics = render_statement(image, draw, config)
+    bounds = image_content_bounds(image, config["palette"]["background"])
+    if bounds is None:
+        raise SpecError("Rendered slide contains no visible content.")
+    left, top, right, bottom = bounds
+    render_metrics: dict[str, Any] = {
+        "content_bounds": [left, top, right, bottom],
+        "clearance": {
+            "left": left,
+            "top": top,
+            "right": config["width"] - right,
+            "bottom": config["height"] - bottom,
+        },
+    }
+    if statement_metrics is not None:
+        render_metrics["statement"] = statement_metrics
     output.parent.mkdir(parents=True, exist_ok=True)
     image.convert("RGB").save(output, format="PNG", optimize=True, compress_level=9)
+    return render_metrics
 
 
 def write_manifest(
     path: Path,
     config: dict[str, Any],
     raw_spec: bytes,
+    render_metrics: dict[str, Any] | None = None,
 ) -> None:
+    text = (
+        [config["statement"]["text"]]
+        if config["statement"] is not None
+        else [item["text"] for item in config["elements"]]
+    )
     manifest = {
         "schema_version": 1,
         "mode": config["mode"],
         "canvas": {"width": config["width"], "height": config["height"]},
-        "text": [item["text"] for item in config["elements"]],
+        "text": text,
         "fonts": {
             "latin": config["fonts"]["latin"].name,
             "malayalam": config["fonts"]["malayalam"].name,
         },
         "spec_sha256": hashlib.sha256(raw_spec).hexdigest(),
     }
+    if render_metrics is not None:
+        manifest["render"] = {
+            "content_bounds": render_metrics["content_bounds"],
+            "clearance": render_metrics["clearance"],
+        }
+        if "statement" in render_metrics:
+            manifest["statement"] = render_metrics["statement"]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -985,17 +1443,25 @@ def main() -> int:
             raise SpecError("OUTPUT is required unless --validate-only is used.")
         if args.output.suffix.lower() != ".png":
             raise SpecError("Output filename must use the .png extension.")
-        render(config, args.output)
+        render_metrics = render(config, args.output)
         if args.manifest:
-            write_manifest(args.manifest, config, raw)
+            write_manifest(args.manifest, config, raw, render_metrics)
+        result = {
+            "output": str(args.output),
+            "width": config["width"],
+            "height": config["height"],
+            "mode": config["mode"],
+        }
+        if "statement" in render_metrics:
+            result["font_size_1920"] = render_metrics["statement"][
+                "font_size_1920"
+            ]
+            result["line_height_factor"] = render_metrics["statement"][
+                "line_height_factor"
+            ]
         print(
             json.dumps(
-                {
-                    "output": str(args.output),
-                    "width": config["width"],
-                    "height": config["height"],
-                    "mode": config["mode"],
-                },
+                result,
                 ensure_ascii=False,
             )
         )

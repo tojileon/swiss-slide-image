@@ -18,6 +18,9 @@ This avoids misspelled names, malformed Malayalam glyphs, inconsistent dimension
 ## Capabilities
 
 - 1920 x 1080 PowerPoint-ready PNG output
+- Auto-fitted statement layouts with explicit semantic line groups
+- Inline accent blocks around exact words or phrases, with surrounding punctuation kept separate
+- Configurable font range, weight, line-height factor, margins, and vertical offset
 - Typographic quotation and dominant-word layouts
 - Portrait-and-name layouts
 - Exact English and Malayalam text rendering
@@ -25,6 +28,7 @@ This avoids misspelled names, malformed Malayalam glyphs, inconsistent dimension
 - Configurable portrait text-stack position and role spacing
 - Detection of exposed portrait source-image edges
 - Portable JSON specifications and path-free manifests
+- Render manifests with resolved typography, content bounds, and edge clearances
 - Bundled Archivo Narrow and Noto Sans Malayalam fonts under the SIL Open Font License
 
 ## Requirements
@@ -76,6 +80,18 @@ TEXT: [paste the exact quotation here]
 Preserve the wording, punctuation, and capitalization exactly. Make [dominant word or phrase] the visual focus, use an asymmetric Swiss grid with generous negative space, add no portrait or decorative lines, and export a 1920 x 1080 PNG.
 ```
 
+#### Statement with inline emphasis
+
+```text
+Use $swiss-slide-image to create a 16:9 statement slide from this exact text:
+
+TEXT: [paste the exact statement here]
+
+Emphasise only: [exact word or phrase]
+
+Keep complete questions and clauses together when choosing line breaks. Place only the requested phrase in the accent block, keep its trailing punctuation outside unless I explicitly include it, use 1.4x line height, make the type as large as the semantic line grouping safely permits, and export a 1920 x 1080 PNG.
+```
+
 #### Exact Malayalam text
 
 ```text
@@ -94,7 +110,7 @@ See [references/specification.md](references/specification.md) for the portable 
 python3 scripts/render_swiss_slide.py spec.json slide.png --manifest slide.manifest.json
 ```
 
-The manifest contains the exact rendered strings, canvas dimensions, font filenames, and specification hash. It does not store source-image or filesystem paths.
+The manifest contains the exact rendered strings, canvas dimensions, font filenames, specification hash, rendered content bounds, and edge clearances. Statement manifests also contain the resolved font size, line height, display lines, and accented phrases. No manifest stores source-image or filesystem paths.
 
 ## Privacy
 

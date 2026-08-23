@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -208,6 +209,259 @@ class RendererTests(unittest.TestCase):
                     image, (230, 51, 35), (0, 0, 1200, 900)
                 )
             self.assertIsNotNone(accent_bbox)
+
+    def test_statement_mode_renders_inline_accent_and_manifest_metrics(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            text = (
+                "Does the layout serve its purpose? Can every choice be explained? "
+                "That is clarity."
+            )
+            spec_path = self.write_spec(
+                root,
+                {
+                    "mode": "statement",
+                    "palette": {
+                        "background": "#F6F3EB",
+                        "foreground": "#17324D",
+                        "accent": "#147D52",
+                    },
+                    "accent": {
+                        "enabled": True,
+                        "inverse_text": True,
+                        "padding_x": 18,
+                        "padding_y": 10,
+                    },
+                    "statement": {
+                        "text": text,
+                        "lines": [
+                            [{"text": "Does the layout serve"}],
+                            [{"text": "its purpose?"}],
+                            [{"text": "Can every choice be explained?"}],
+                            [
+                                {"text": "That is "},
+                                {"text": "clarity", "accent": True},
+                                {"text": "."},
+                            ],
+                        ],
+                        "typography": {"line_height_factor": 1.4},
+                        "layout": {
+                            "margin_x": 96,
+                            "margin_y": 80,
+                            "accent_gap": 5,
+                        },
+                    },
+                },
+            )
+            spec, raw = renderer.load_spec(spec_path)
+            config = renderer.validate_spec(spec, spec_path)
+            output = root / "statement.png"
+            render_metrics = renderer.render(config, output)
+            manifest_path = root / "manifest.json"
+            renderer.write_manifest(
+                manifest_path,
+                config,
+                raw,
+                render_metrics,
+            )
+
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["text"], [text])
+            self.assertEqual(
+                manifest["statement"]["display_lines"],
+                [
+                    "Does the layout serve",
+                    "its purpose?",
+                    "Can every choice be explained?",
+                    "That is clarity.",
+                ],
+            )
+            self.assertEqual(manifest["statement"]["highlights"], ["clarity"])
+            self.assertEqual(manifest["statement"]["line_height_factor"], 1.4)
+            self.assertTrue(
+                math.isclose(
+                    manifest["statement"]["line_height_1920"],
+                    manifest["statement"]["font_size_1920"] * 1.4,
+                    rel_tol=0,
+                    abs_tol=1e-9,
+                )
+            )
+            self.assertGreaterEqual(manifest["render"]["clearance"]["left"], 90)
+            self.assertGreaterEqual(manifest["render"]["clearance"]["right"], 90)
+
+            with Image.open(output) as image:
+                self.assertEqual(image.size, (1920, 1080))
+                accent_bbox = self.exact_colour_bbox(
+                    image,
+                    (20, 125, 82),
+                    (0, 0, 1920, 1080),
+                )
+                self.assertIsNotNone(accent_bbox)
+                assert accent_bbox
+                prefix_bbox = self.exact_colour_bbox(
+                    image,
+                    (23, 50, 77),
+                    (
+                        0,
+                        max(0, accent_bbox[1] - 24),
+                        accent_bbox[0],
+                        min(1080, accent_bbox[3] + 24),
+                    ),
+                )
+                suffix_bbox = self.exact_colour_bbox(
+                    image,
+                    (23, 50, 77),
+                    (
+                        accent_bbox[2],
+                        max(0, accent_bbox[1] - 24),
+                        min(1920, accent_bbox[2] + 120),
+                        min(1080, accent_bbox[3] + 24),
+                    ),
+                )
+            self.assertIsNotNone(prefix_bbox)
+            self.assertIsNotNone(suffix_bbox)
+            assert prefix_bbox and suffix_bbox
+            self.assertGreaterEqual(suffix_bbox[0], accent_bbox[2])
+            self.assertLessEqual(abs(prefix_bbox[3] - suffix_bbox[3]), 2)
+
+    def test_statement_mode_supports_explicit_no_emphasis(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            text = "Clear structure supports reading, and rhythm guides attention."
+            spec_path = self.write_spec(
+                root,
+                {
+                    "mode": "statement",
+                    "accent": {"enabled": False},
+                    "statement": {
+                        "text": text,
+                        "lines": [
+                            [{"text": "Clear structure supports reading,"}],
+                            [{"text": "and rhythm guides attention."}],
+                        ],
+                        "typography": {"line_height_factor": 1.4},
+                    },
+                },
+            )
+            spec, raw = renderer.load_spec(spec_path)
+            config = renderer.validate_spec(spec, spec_path)
+            output = root / "no-emphasis.png"
+            metrics = renderer.render(config, output)
+            manifest_path = root / "manifest.json"
+            renderer.write_manifest(manifest_path, config, raw, metrics)
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["statement"]["highlights"], [])
+            with Image.open(output) as image:
+                accent_bbox = self.exact_colour_bbox(
+                    image,
+                    (230, 51, 35),
+                    (0, 0, 1920, 1080),
+                )
+            self.assertIsNone(accent_bbox)
+
+    def test_statement_mode_rejects_text_reconstruction_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            spec_path = self.write_spec(
+                root,
+                {
+                    "mode": "statement",
+                    "statement": {
+                        "text": "Exact supplied sentence.",
+                        "lines": [[{"text": "Different rendered sentence."}]],
+                    },
+                },
+            )
+            spec, _ = renderer.load_spec(spec_path)
+            with self.assertRaisesRegex(renderer.SpecError, "reconstruct"):
+                renderer.validate_spec(spec, spec_path)
+
+    def test_statement_mode_requires_enabled_accent_for_accented_run(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            spec_path = self.write_spec(
+                root,
+                {
+                    "mode": "statement",
+                    "accent": {"enabled": False},
+                    "statement": {
+                        "text": "Exact emphasis.",
+                        "lines": [
+                            [
+                                {"text": "Exact "},
+                                {"text": "emphasis", "accent": True},
+                                {"text": "."},
+                            ]
+                        ],
+                    },
+                },
+            )
+            spec, _ = renderer.load_spec(spec_path)
+            with self.assertRaisesRegex(renderer.SpecError, "accent.enabled"):
+                renderer.validate_spec(spec, spec_path)
+
+    def test_statement_mode_supports_multiple_accent_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            text = "Plan. Build."
+            spec_path = self.write_spec(
+                root,
+                {
+                    "mode": "statement",
+                    "accent": {"enabled": True, "inverse_text": True},
+                    "statement": {
+                        "text": text,
+                        "lines": [
+                            [
+                                {"text": "Plan", "accent": True},
+                                {"text": ". "},
+                                {"text": "Build", "accent": True},
+                                {"text": "."},
+                            ]
+                        ],
+                    },
+                },
+            )
+            spec, raw = renderer.load_spec(spec_path)
+            config = renderer.validate_spec(spec, spec_path)
+            output = root / "multiple-accents.png"
+            metrics = renderer.render(config, output)
+            manifest_path = root / "manifest.json"
+            renderer.write_manifest(manifest_path, config, raw, metrics)
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["statement"]["highlights"], ["Plan", "Build"])
+
+    @unittest.skipUnless(features.check("raqm"), "libraqm is required")
+    def test_statement_mode_preserves_malayalam_text(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            text = "പുതിയ വഴി നമ്മെ മുന്നോട്ട് നയിക്കുന്നു."
+            spec_path = self.write_spec(
+                root,
+                {
+                    "mode": "statement",
+                    "statement": {
+                        "text": text,
+                        "lines": [
+                            [{"text": "പുതിയ വഴി"}],
+                            [{"text": "നമ്മെ മുന്നോട്ട് നയിക്കുന്നു."}],
+                        ],
+                        "typography": {"line_height_factor": 1.4},
+                    },
+                },
+            )
+            spec, raw = renderer.load_spec(spec_path)
+            config = renderer.validate_spec(spec, spec_path)
+            output = root / "malayalam-statement.png"
+            metrics = renderer.render(config, output)
+            manifest_path = root / "manifest.json"
+            renderer.write_manifest(manifest_path, config, raw, metrics)
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["text"], [text])
+            self.assertEqual(
+                manifest["statement"]["display_lines"],
+                ["പുതിയ വഴി", "നമ്മെ മുന്നോട്ട് നയിക്കുന്നു."],
+            )
 
     def test_exposed_portrait_source_edge_requires_overscan(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
