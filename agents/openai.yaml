@@ -2,3 +2,6 @@ interface:
   display_name: "Swiss Slide Image"
   short_description: "Create precise Swiss-style slide images"
   default_prompt: "Use $swiss-slide-image to create a precise 16:9 Swiss-style slide image from my exact text, requested inline emphasis, and optional portrait."
+
+policy:
+  allow_implicit_invocation: false
